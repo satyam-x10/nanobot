@@ -161,6 +161,19 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
 
     # === Standard providers (matched by model-name keywords) ===============
 
+    # Ollama / OpenAI-compatible local server.
+    # Detected by default port 11434.
+    ProviderSpec(
+        name="ollama",
+        keywords=("ollama",),
+        env_key="OLLAMA_API_KEY",
+        display_name="Ollama",
+        litellm_prefix="ollama",
+        skip_prefixes=("ollama/",),
+        is_local=True,
+        detect_by_base_keyword="11434",
+    ),
+
     # Anthropic: LiteLLM recognizes "claude-*" natively, no prefix needed.
     ProviderSpec(
         name="anthropic",

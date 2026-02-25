@@ -171,6 +171,21 @@ class AgentLoop:
             return f'{tc.name}("{val[:40]}…")' if len(val) > 40 else f'{tc.name}("{val}")'
         return ", ".join(_fmt(tc) for tc in tool_calls)
 
+    def _trace(self, event_type: str, data: Any) -> None:
+        """Append a detailed trace event to workspace/trace.jsonl."""
+        from datetime import datetime
+        trace_file = self.workspace / "trace.jsonl"
+        event = {
+            "timestamp": datetime.now().isoformat(),
+            "type": event_type,
+            "data": data
+        }
+        try:
+            with open(trace_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.error("Failed to write trace: {}", e)
+
     async def _run_agent_loop(
         self,
         initial_messages: list[dict],
@@ -185,6 +200,13 @@ class AgentLoop:
         while iteration < self.max_iterations:
             iteration += 1
 
+            self._trace("llm_request", {
+                "model": self.model,
+                "messages": messages,
+                "tools": self.tools.get_definitions(),
+                "iteration": iteration
+            })
+
             response = await self.provider.chat(
                 messages=messages,
                 tools=self.tools.get_definitions(),
@@ -192,6 +214,17 @@ class AgentLoop:
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
             )
+
+            self._trace("llm_response", {
+                "content": response.content,
+                "tool_calls": [
+                    {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                    for tc in response.tool_calls
+                ],
+                "finish_reason": response.finish_reason,
+                "usage": response.usage,
+                "reasoning_content": response.reasoning_content
+            })
 
             if response.has_tool_calls:
                 if on_progress:
@@ -220,10 +253,30 @@ class AgentLoop:
                     tools_used.append(tool_call.name)
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
+
+                    self._trace("tool_execute", {
+                        "id": tool_call.id,
+                        "name": tool_call.name,
+                        "arguments": tool_call.arguments
+                    })
+
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
+
+                    self._trace("tool_result", {
+                        "id": tool_call.id,
+                        "name": tool_call.name,
+                        "result": result
+                    })
+
                     messages = self.context.add_tool_result(
                         messages, tool_call.id, tool_call.name, result
                     )
+
+                # Break loop if a message was sent to the user
+                if m_tool := self.tools.get("message"):
+                    if getattr(m_tool, "sent_in_turn", False):
+                        final_content = self._strip_think(response.content)
+                        break
             else:
                 final_content = self._strip_think(response.content)
                 break

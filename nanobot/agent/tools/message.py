@@ -106,3 +106,8 @@ class MessageTool(Tool):
             return f"Message sent to {channel}:{chat_id}{media_info}"
         except Exception as e:
             return f"Error sending message: {str(e)}"
+
+    @property
+    def sent_in_turn(self) -> bool:
+        """Check if a message was sent in the current turn."""
+        return self._sent_in_turn
